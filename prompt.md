@@ -1,0 +1,6 @@
+svd_llm_low_rank_decomposition_pseudocode.md 中描述了一个对大模型做SVD的算法
+环境变量中存放了一些LLM的权重
+请你写python代码，实现描述的算法
+在当前目录下保存
+低秩分解后的权重
+用低秩矩阵复原后的权重

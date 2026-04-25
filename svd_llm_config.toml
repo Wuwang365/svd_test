@@ -1,0 +1,106 @@
+# Project-level configuration for the current SVD-LLM GGUF workflow.
+# The existing scripts do not read this file automatically yet; it is a
+# single source of truth for command arguments, paths, layer policy, and outputs.
+
+[project]
+name = "svd_llm"
+model_family = "qwen3"
+model_size = "0.6b"
+workflow = "activation_collection_then_gguf_svd_reconstruction"
+
+[paths]
+hf_model_dir = "/home/jetson/model_weights/qwen3-0.6b"
+source_gguf = "/home/jetson/model_weights/qwen3-0.6b-gguf/Qwen3-0.6B-Q8_0.gguf"
+out_dir = "./outputs_gguf"
+activations_npz = "./outputs_gguf/activations_qwen3_0.6b.npz"
+low_rank_factors_npz = "./outputs_gguf/low_rank_factors.npz"
+low_rank_factors_q4_0_npz = "./outputs_gguf/low_rank_factors_q4_0.npz"
+reconstructed_weights_npz = "./outputs_gguf/reconstructed_weights.npz"
+decomposition_metadata_json = "./outputs_gguf/decomposition_metadata.json"
+reconstructed_gguf = "./outputs_gguf/Qwen3-0.6B-Q8_0.svd_reconstructed.gguf"
+
+[env]
+weights_env = "LLM_WEIGHTS"
+activations_env = "LLM_ACTIVATIONS"
+chat_model_env = "CHAT_MODEL"
+
+[activation_collection]
+script = "collect_activations_qwen3.py"
+device = "cpu"
+dtype = "float32"
+max_length = 2048
+num_calibration_samples = 512
+use_fast_tokenizer = false
+prompt_file = ""
+
+[decomposition]
+script = "svd_llm_decompose_gguf.py"
+ratio = 0.5
+ratio_semantics = "target low-rank parameter ratio: rank * (out_dim + in_dim) / (out_dim * in_dim)"
+eps = 1e-6
+max_dim = 4096
+reconstruct_qtype = "f16"
+include_pattern = '^blk\.\d+\.(attn|ffn)_(q|k|v|output|gate|up|down)\.weight$'
+exclude_pattern = ""
+
+[decomposition.low_rank]
+save_fp32_factors = true
+save_q4_0_factors = true
+q4_0_pad_last_dim_to_multiple = 32
+factor_key_format = "{tensor_name}::{U_or_V}"
+
+[layer_policy]
+processed_tensor_count = 196
+skipped_tensor_count = 114
+processed_layer_count = 28
+processed_tensor_kinds = [
+  "attn_q",
+  "attn_k",
+  "attn_v",
+  "attn_output",
+  "ffn_gate",
+  "ffn_up",
+  "ffn_down",
+]
+skip_non_2d_tensors = true
+skip_embeddings = true
+embedding_skip_reason = "name_not_included"
+
+[storage_report]
+human_friendly_sizes = true
+keep_exact_byte_fields = true
+track_original_raw_bytes = true
+track_dense_f32_bytes = true
+track_low_rank_fp32_bytes = true
+track_low_rank_q4_0_bytes = true
+track_npz_file_sizes = true
+
+[chat]
+script = "chat_gguf.py"
+n_ctx = 1024
+n_gpu_layers = 0
+
+[commands]
+collect_activations = """
+python collect_activations_qwen3.py \
+  --hf-model-dir /home/jetson/model_weights/qwen3-0.6b \
+  --out ./outputs_gguf/activations_qwen3_0.6b.npz \
+  --device cpu --dtype float32 --max-length 2048 \
+  --num-calibration-samples 512
+"""
+
+decompose_gguf = """
+export LLM_WEIGHTS=/home/jetson/model_weights/qwen3-0.6b-gguf/Qwen3-0.6B-Q8_0.gguf
+export LLM_ACTIVATIONS=/home/jetson/lxc/svd_llm/outputs_gguf/activations_qwen3_0.6b.npz
+python svd_llm_decompose_gguf.py \
+  --ratio 0.5 \
+  --weights-env LLM_WEIGHTS \
+  --activations-env LLM_ACTIVATIONS \
+  --out-dir ./outputs_gguf \
+  --reconstruct-qtype f16
+"""
+
+chat_reconstructed = """
+export CHAT_MODEL=/home/jetson/lxc/svd_llm/outputs_gguf/Qwen3-0.6B-Q8_0.svd_reconstructed.gguf
+python chat_gguf.py --n-ctx 1024 --n-gpu-layers 0
+"""
